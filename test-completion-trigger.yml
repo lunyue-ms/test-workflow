@@ -37,13 +37,29 @@ stages:
     - checkout: self
       displayName: "Checkout test-workflow"
     - script: |
-        echo Test2
-        echo TestSuite=$(TestSuite)
-        echo testParameter1=${{ convertToJson(parameters.testParameter1) }}
-        echo testParameter2='${{ convertToJson(parameters.testParameter2) }}'
-        mkdir $(Build.ArtifactStagingDirectory)/sbom
-        set
+        set -euo pipefail
+        python3 - <<'PY'
+        import json
+        import os
+
+        values = {
+            "TestSuite": os.environ["TEST_SUITE"],
+            "testParameter1": json.loads(os.environ["TEST_PARAMETER_1"]),
+            "testParameter2": json.loads(os.environ["TEST_PARAMETER_2"]),
+        }
+        for key, value in values.items():
+            serialized = json.dumps(value, ensure_ascii=True)
+            if len(serialized) > 32768:
+                raise SystemExit(f"{key} exceeds the 32768-character diagnostic limit")
+            print(f"{key}: {type(value).__name__}, {len(serialized)} serialized characters")
+        PY
+        mkdir "$ARTIFACT_STAGING_DIR/sbom"
       displayName: "Test2"
+      env:
+        TEST_SUITE: $(TestSuite)
+        TEST_PARAMETER_1: ${{ convertToJson(parameters.testParameter1) }}
+        TEST_PARAMETER_2: ${{ convertToJson(parameters.testParameter2) }}
+        ARTIFACT_STAGING_DIR: $(Build.ArtifactStagingDirectory)
     - task: ManifestGeneratorTask@0
       inputs:
         BuildDropPath: '$(Build.SourcesDirectory)'
