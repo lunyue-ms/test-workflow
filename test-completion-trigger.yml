@@ -33,32 +33,36 @@ stages:
   jobs:
   - job: Test1
     displayName: Test1
+    variables:
+      # Only the length reaches the step, not the value.
+      TestSuiteLength: $[ length(variables['TestSuite']) ]
     steps:
     - checkout: self
       displayName: "Checkout test-workflow"
     - script: |
         set -euo pipefail
-        python3 - <<'PY'
-        import json
-        import os
-
-        values = {
-            "TestSuite": os.environ["TEST_SUITE"],
-            "testParameter1": json.loads(os.environ["TEST_PARAMETER_1"]),
-            "testParameter2": json.loads(os.environ["TEST_PARAMETER_2"]),
-        }
-        for key, value in values.items():
-            serialized = json.dumps(value, ensure_ascii=True)
-            if len(serialized) > 32768:
-                raise SystemExit(f"{key} exceeds the 32768-character diagnostic limit")
-            print(f"{key}: {type(value).__name__}, {len(serialized)} serialized characters")
-        PY
+        for length in "$TEST_SUITE_LENGTH" "$TEST_PARAMETER_1_LENGTH" "$TEST_PARAMETER_2_LENGTH"; do
+          if [[ ! "$length" =~ ^[0-9]{1,9}$ ]] || (( length > 32768 )); then
+            echo 'The inputs must not exceed the 32768-character diagnostic limit.' >&2
+            exit 1
+          fi
+        done
+        printf 'TestSuite: %s characters\n' "$TEST_SUITE_LENGTH"
+        printf 'testParameter1: string, %s characters\n' "$TEST_PARAMETER_1_LENGTH"
+        printf 'testParameter2: %s, %s serialized characters\n' "$TEST_PARAMETER_2_TYPE" "$TEST_PARAMETER_2_LENGTH"
         mkdir "$ARTIFACT_STAGING_DIR/sbom"
       displayName: "Test2"
+      # Only summaries computed when the template is expanded, which runtime macro expansion cannot change.
       env:
-        TEST_SUITE: $(TestSuite)
-        TEST_PARAMETER_1: ${{ convertToJson(parameters.testParameter1) }}
-        TEST_PARAMETER_2: ${{ convertToJson(parameters.testParameter2) }}
+        TEST_SUITE_LENGTH: $(TestSuiteLength)
+        TEST_PARAMETER_1_LENGTH: ${{ length(parameters.testParameter1) }}
+        TEST_PARAMETER_2_LENGTH: ${{ length(convertToJson(parameters.testParameter2)) }}
+        ${{ if startsWith(convertToJson(parameters.testParameter2), '[') }}:
+          TEST_PARAMETER_2_TYPE: list
+        ${{ elseif startsWith(convertToJson(parameters.testParameter2), '{') }}:
+          TEST_PARAMETER_2_TYPE: mapping
+        ${{ else }}:
+          TEST_PARAMETER_2_TYPE: scalar
         ARTIFACT_STAGING_DIR: $(Build.ArtifactStagingDirectory)
     - task: ManifestGeneratorTask@0
       inputs:
